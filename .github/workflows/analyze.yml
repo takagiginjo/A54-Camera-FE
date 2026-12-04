@@ -7,26 +7,51 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      A54_ID: ${{ secrets.A54_DRIVE_ID }}
+      FE_ID: ${{ secrets.FE_DRIVE_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Download and validate inputs
+        run: |
+          test -n "$A54_ID" && test -n "$FE_ID" || { echo "::error::Set A54_DRIVE_ID and FE_DRIVE_ID repository secrets"; exit 1; }
+          python3 -m venv /tmp/camera-venv
+          /tmp/camera-venv/bin/pip install gdown
+          mkdir -p inputs
+          /tmp/camera-venv/bin/gdown "$A54_ID" -O inputs/A54.apk
+          /tmp/camera-venv/bin/gdown "$FE_ID" -O inputs/FE.zip
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile('inputs/FE.zip') as z:
+              names = [n for n in z.namelist() if pathlib.PurePosixPath(n).name == 'SamsungCamera.apk']
+              assert len(names) == 1, names
+              pathlib.Path('inputs/S24FE.apk').write_bytes(z.read(names[0]))
+          for name in ('A54', 'S24FE'):
+              with zipfile.ZipFile(f'inputs/{name}.apk') as z:
+                  assert 'classes.dex' in z.namelist()
+          PY
       - name: Install disassembler
         run: |
           sudo apt-get update
           sudo apt-get install -y apktool
-      - name: Check inputs
-        run: |
-          test -f inputs/A54.apk || { echo "::error::Missing inputs/A54.apk; use the local analysis procedure instead of publishing proprietary APKs."; exit 1; }
-      - name: Disassemble and inventory
+      - name: Analyze both APKs
         run: |
           mkdir -p reports
-          apktool d -f -r inputs/A54.apk -o decoded-a54
-          python3 tools/analyze.py inputs/A54.apk > reports/inventory.txt
-          grep -riEn 'HDR10_RECORDING|SUPPORT_HDR10_PLUS_RECORDING|SETTING_ADVANCED_RECORDING_OPTIONS_BACK_HDR10|jpegQuality|setVideoEncodingBitRate|sharpen|noiseReduction' decoded-a54 --include='*.smali' > reports/references.txt || true
-      - name: Summary
-        run: |
-          echo "Candidate references: $(wc -l < reports/references.txt)" >> "$GITHUB_STEP_SUMMARY"
-          echo "No APK patch or hardware capability validation performed." >> "$GITHUB_STEP_SUMMARY"
+          for model in A54 S24FE; do
+            apktool d -f -r "inputs/$model.apk" -o "decoded-$model"
+            python3 tools/analyze.py "inputs/$model.apk" > "reports/$model-inventory.txt"
+            grep -riEl 'HDR10_RECORDING|SUPPORT_HDR10_PLUS_RECORDING|SETTING_ADVANCED_RECORDING_OPTIONS_BACK_HDR10|jpegQuality|setVideoEncodingBitRate|sharpen|noiseReduction' "decoded-$model" --include='*.smali' > "reports/$model-paths.txt" || true
+            echo "$model candidate files: $(wc -l < "reports/$model-paths.txt")" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: camera-inventory
+          path: reports/
+          retention-days: 1
+      - name: Cleanup
+        if: always()
+        run: rm -rf inputs decoded-A54 decoded-S24FE
