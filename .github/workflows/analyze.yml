@@ -45,6 +45,7 @@ jobs:
             apktool d -f -r "inputs/$model.apk" -o "decoded-$model"
             python3 tools/analyze.py "inputs/$model.apk" > "reports/$model-inventory.txt"
             grep -riEl 'HDR10_RECORDING|SUPPORT_HDR10_PLUS_RECORDING|SETTING_ADVANCED_RECORDING_OPTIONS_BACK_HDR10|jpegQuality|setVideoEncodingBitRate|sharpen|noiseReduction' "decoded-$model" --include='*.smali' > "reports/$model-paths.txt" || true
+            python3 tools/methods.py "decoded-$model" > "reports/$model-methods.json"
             echo "$model candidate files: $(wc -l < "reports/$model-paths.txt")" >> "$GITHUB_STEP_SUMMARY"
           done
       - uses: actions/upload-artifact@v4
