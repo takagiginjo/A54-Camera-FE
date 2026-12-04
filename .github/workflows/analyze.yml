@@ -1,0 +1,32 @@
+name: Camera DEX analysis
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install disassembler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apktool
+      - name: Check inputs
+        run: |
+          test -f inputs/A54.apk || { echo "::error::Missing inputs/A54.apk; use the local analysis procedure instead of publishing proprietary APKs."; exit 1; }
+      - name: Disassemble and inventory
+        run: |
+          mkdir -p reports
+          apktool d -f -r inputs/A54.apk -o decoded-a54
+          python3 tools/analyze.py inputs/A54.apk > reports/inventory.txt
+          grep -riEn 'HDR10_RECORDING|SUPPORT_HDR10_PLUS_RECORDING|SETTING_ADVANCED_RECORDING_OPTIONS_BACK_HDR10|jpegQuality|setVideoEncodingBitRate|sharpen|noiseReduction' decoded-a54 --include='*.smali' > reports/references.txt || true
+      - name: Summary
+        run: |
+          echo "Candidate references: $(wc -l < reports/references.txt)" >> "$GITHUB_STEP_SUMMARY"
+          echo "No APK patch or hardware capability validation performed." >> "$GITHUB_STEP_SUMMARY"
